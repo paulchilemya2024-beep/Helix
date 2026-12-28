@@ -118,6 +118,30 @@ int main() {
         throws<std::invalid_argument>([&] { (void)cpu::dot(a, a); });
         throws<std::invalid_argument>([&] { (void)cpu::transpose(v); });
     });
+    test("v3: optimized variants match rectangular scalar reference", [] {
+        Tensor a({13,9}), b({9,7});
+        for (std::size_t i=0;i<a.size();++i) a.data()[i]=float(int(i%11)-5)/7;
+        for (std::size_t i=0;i<b.size();++i) b.data()[i]=float(int(i%13)-6)/9;
+        auto expected=cpu::matmul(a,b);
+        for (auto actual : {cpu::matmul_cached(a,b),cpu::matmul_simd(a,b),
+                            cpu::matmul_parallel(a,b,4),cpu::matmul_parallel(a,b,99)}) {
+            check(actual.shape()==expected.shape());
+            for (std::size_t i=0;i<actual.size();++i)
+                check(std::abs(actual.data()[i]-expected.data()[i]) < 1e-5f);
+        }
+    });
+    test("v3: SIMD tails and single-row worker partition", [] {
+        auto a=Tensor::from_values({1,2},{3,-1});
+        auto b=Tensor::from_values({2,3},{1,2,3,4,5,6});
+        auto c=cpu::matmul_parallel(a,b,8);
+        check(c.at({0,0})==-1 && c.at({0,1})==1 && c.at({0,2})==3);
+    });
+    test("v3: reject incompatible matrix shapes", [] {
+        Tensor a({2,3}), b({2,2});
+        throws<std::invalid_argument>([&] { (void)cpu::matmul_cached(a,b); });
+        throws<std::invalid_argument>([&] { (void)cpu::matmul_simd(a,b); });
+        throws<std::invalid_argument>([&] { (void)cpu::matmul_parallel(a,b); });
+    });
     std::cout << passed << " passed, " << failed << " failed\n";
     return failed != 0;
 }

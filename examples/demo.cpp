@@ -5,7 +5,7 @@
 int main() {
     auto a = helix::Tensor::from_values({2, 3}, {1, 2, 3, 4, 5, 6});
     auto b = helix::Tensor::from_values({3, 2}, {7, 8, 9, 10, 11, 12});
-    std::cout << "Helix v0.2 | row-major storage\n";
+    std::cout << "Helix v0.3 | row-major storage\n";
     for (std::size_t i = 0; i < a.size(); ++i)
         std::cout << "element " << i << ": " << a.data()[i] << " at "
                   << static_cast<const void*>(a.data() + i) << '\n';

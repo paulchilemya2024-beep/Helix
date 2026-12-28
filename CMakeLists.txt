@@ -1,7 +1,9 @@
 cmake_minimum_required(VERSION 3.20)
-project(Helix VERSION 0.2.0 LANGUAGES CXX)
+project(Helix VERSION 0.3.0 LANGUAGES CXX)
 
-add_library(helix STATIC src/buffer.cpp src/tensor.cpp src/cpu.cpp)
+find_package(Threads REQUIRED)
+add_library(helix STATIC src/buffer.cpp src/tensor.cpp src/cpu.cpp src/cpu_optimized.cpp)
+target_link_libraries(helix PUBLIC Threads::Threads)
 target_include_directories(helix PUBLIC include)
 target_compile_features(helix PUBLIC cxx_std_20)
 set_target_properties(helix PROPERTIES CXX_EXTENSIONS OFF)
