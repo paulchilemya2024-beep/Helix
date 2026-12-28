@@ -43,6 +43,19 @@ int main() {
         catch(const std::invalid_argument&) {}
         try { (void)gpu::download(da); throw std::runtime_error("invalid tensor accepted"); }
         catch(const std::invalid_argument&) {}
-        std::cout<<"PASS shape and moved-from validation\n6 passed, 0 failed\n";
+        std::cout<<"PASS shape and moved-from validation\n";
+        same(gpu::download(gpu::matmul_tiled(dx,dy)),cpu::matmul(x,y));
+        std::cout<<"PASS tiled rectangular matrix with edge tiles\n";
+        Tensor large_a({33,67}),large_b({67,35});
+        for(std::size_t i=0;i<large_a.size();++i) large_a.data()[i]=float(int(i%17)-8)/7;
+        for(std::size_t i=0;i<large_b.size();++i) large_b.data()[i]=float(int(i%19)-9)/9;
+        auto la=gpu::upload(large_a),lb=gpu::upload(large_b);
+        same(gpu::download(gpu::matmul_tiled(la,lb)),cpu::matmul(large_a,large_b));
+        std::cout<<"PASS tiled multi-block and multi-K-tile multiplication\n";
+        auto one=gpu::upload(Tensor::from_values({1,1},{3}));
+        same(gpu::download(gpu::matmul_tiled(one,one)),Tensor::from_values({1,1},{9}));
+        try { (void)gpu::matmul_tiled(dx,dx); throw std::runtime_error("invalid tiled shape accepted"); }
+        catch(const std::invalid_argument&) {}
+        std::cout<<"PASS tiled single element and invalid shape\n9 passed, 0 failed\n";
     } catch(const std::exception& e) { std::cerr<<"FAIL: "<<e.what()<<'\n'; return 1; }
 }

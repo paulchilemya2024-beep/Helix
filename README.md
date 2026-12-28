@@ -4,7 +4,7 @@ An educational C++20 high-performance computing engine, built from first princip
 The goal is to understand what happens beneath tensor-library abstractions before
 optimizing CPU code and eventually writing CUDA kernels.
 
-## Current milestone: v0.4.0
+## Current milestone: v0.5.0
 
 | Milestone | Status | Features |
 | --- | --- | --- |
@@ -12,8 +12,8 @@ optimizing CPU code and eventually writing CUDA kernels.
 | v0.2 | Implemented | Scalar CPU add, scale, dot, transpose, rectangular matrix multiply, demo, benchmark, unit tests |
 | v0.3 | Implemented | Cache-friendly i-k-j matrix multiply, x86 SSE vectorization, row-parallel CPU execution, comparative benchmark |
 | v0.4 | Implemented — GTX 1650 validated | Move-only device tensors, explicit host/device copies, add, scale, naive matrix multiply |
-| v0.5 | Planned | Shared memory, tiling, coalescing, profiling |
-| Later | Planned | Python bindings, tensor-expression compiler |
+| v0.5 | Implemented — GTX 1650 validated | 16x16 shared-memory tiled matmul, guarded edge tiles, resident and end-to-end benchmarks |
+| Next | Planned | CUDA event timing, profiling, streams and asynchronous transfers; then Python bindings and tensor-expression compiler |
 
 ## Build and run on Windows
 
@@ -88,3 +88,16 @@ ctest --test-dir build/cuda -C Release --output-on-failure
 Read [Lesson 4: CUDA foundations](docs/04-cuda.md).
 A CUDA test reporting SKIP means no device was found, not that GPU correctness
 was verified. See [GTX 1650 validation evidence](docs/v0.4-gpu-validation.md) for the direct NVCC build and test results.
+
+## GPU optimization (v0.5)
+
+`helix::gpu::matmul` is the naive reference and
+`helix::gpu::matmul_tiled` uses 16x16 shared-memory tiles.
+Both operate on device tensors and synchronize before returning.
+
+With CUDA enabled, build and run `helix_cuda_benchmark` (the binary location
+depends on your CMake generator). A tested direct NVCC build path is documented
+in [v0.5 GPU validation and benchmark](docs/v0.5-gpu-benchmark.md).
+Read [Lesson 5: Shared memory and tiling](docs/05-gpu-optimization.md).
+GPU event timing and Nsight profiling are future work; the benchmark measures
+wall-clock API latency, not isolated GPU kernel time.

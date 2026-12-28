@@ -56,6 +56,31 @@ __global__ void matmul_kernel(const float* a,const float* b,float* c,
         c[index]=sum;
     }
 }
+
+// A 16x16 block computes a 16x16 output tile. Each input tile is staged
+// in shared memory so 256 threads can reuse it rather than reload from VRAM.
+constexpr unsigned tile = 16;
+__global__ void matmul_tiled_kernel(const float* a,const float* b,float* c,
+                                    std::size_t m,std::size_t k,std::size_t n) {
+    __shared__ float left[tile][tile];
+    __shared__ float right[tile][tile];
+    const unsigned x=threadIdx.x, y=threadIdx.y;
+    const std::size_t tile_cols=(n-1)/tile+1, tile_rows=(m-1)/tile+1;
+    for (std::size_t id=blockIdx.x; id<tile_rows*tile_cols; id+=gridDim.x) {
+        const std::size_t row=(id/tile_cols)*tile+y;
+        const std::size_t col=(id%tile_cols)*tile+x;
+        float sum=0.0f;
+        for (std::size_t base=0;base<k;base+=tile) {
+            const auto ac=base+x, br=base+y;
+            left[y][x]=(row<m && ac<k) ? a[row*k+ac] : 0.0f;
+            right[y][x]=(br<k && col<n) ? b[br*n+col] : 0.0f;
+            __syncthreads();
+            for(unsigned p=0;p<tile;++p) sum+=left[y][p]*right[p][x];
+            __syncthreads();
+        }
+        if(row<m && col<n) c[row*n+col]=sum;
+    }
+}
 }
 bool available() noexcept {
     int devices=0;
@@ -125,6 +150,18 @@ DeviceTensor matmul(const DeviceTensor& a,const DeviceTensor& b) {
     const auto m=a.shape()[0], k=a.shape()[1], n=b.shape()[1];
     DeviceTensor result({m,n});
     matmul_kernel<<<blocks(result.size()),threads>>>(a.data(),b.data(),result.data(),m,k,n);
+    finish();
+    return result;
+}
+DeviceTensor matmul_tiled(const DeviceTensor& a,const DeviceTensor& b) {
+    require_valid(a); require_valid(b);
+    if (a.shape().size()!=2 || b.shape().size()!=2 || a.shape()[1]!=b.shape()[0])
+        throw std::invalid_argument("matrix shapes are incompatible");
+    const auto m=a.shape()[0], k=a.shape()[1], n=b.shape()[1];
+    DeviceTensor result({m,n});
+    const auto tiles=((m-1)/tile+1)*((n-1)/tile+1);
+    const auto grid=static_cast<unsigned>(std::min(tiles,std::size_t{65535}));
+    matmul_tiled_kernel<<<grid,dim3(tile,tile)>>>(a.data(),b.data(),result.data(),m,k,n);
     finish();
     return result;
 }

@@ -48,5 +48,5 @@ inputs. Avoid claiming any GPU speedup without measurements.
    cannot replace an explicit device upload with these allocations.
 
 The six checks passed on a GTX 1650 with CUDA 13.5. See v0.4-gpu-validation.md.
-Compile and run the tests on other hardware before claiming support there. v0.5 will add profiling,
-memory coalescing experiments, tiled shared memory and streams.
+Compile and run the tests on other hardware before claiming support there. v0.5 adds tiled shared memory and compares wall-clock timings. CUDA events,
+profiling and streams remain subsequent work.

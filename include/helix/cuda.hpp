@@ -31,4 +31,5 @@ private:
 [[nodiscard]] DeviceTensor add(const DeviceTensor& a, const DeviceTensor& b);
 [[nodiscard]] DeviceTensor scale(const DeviceTensor& a, float factor);
 [[nodiscard]] DeviceTensor matmul(const DeviceTensor& a, const DeviceTensor& b);
+[[nodiscard]] DeviceTensor matmul_tiled(const DeviceTensor& a, const DeviceTensor& b);
 }
