@@ -4,14 +4,14 @@ An educational C++20 high-performance computing engine, built from first princip
 The goal is to understand what happens beneath tensor-library abstractions before
 optimizing CPU code and eventually writing CUDA kernels.
 
-## Current milestone: v0.3.0
+## Current milestone: v0.4 CUDA preview (hardware validation pending)
 
 | Milestone | Status | Features |
 | --- | --- | --- |
 | v0.1 | Implemented | Aligned heap buffer, RAII, deep copies and moves, dense tensor shapes and strides, checked indexing, reshape |
 | v0.2 | Implemented | Scalar CPU add, scale, dot, transpose, rectangular matrix multiply, demo, benchmark, unit tests |
 | v0.3 | Implemented | Cache-friendly i-k-j matrix multiply, x86 SSE vectorization, row-parallel CPU execution, comparative benchmark |
-| v0.4 | Planned | CUDA device memory, host/device copies, basic kernels |
+| v0.4 | Preview — not hardware validated | Move-only device tensors, explicit host/device copies, add, scale, naive matrix multiply |
 | v0.5 | Planned | Shared memory, tiling, coalescing, profiling |
 | Later | Planned | Python bindings, tensor-expression compiler |
 
@@ -70,5 +70,21 @@ before moving on to SIMD.
 - The original naive i-j-k matrix multiply remains as a reference. The new alternatives use sequential B/output rows, explicit four-float SIMD on x86-64 (scalar fallback elsewhere), and disjoint output rows per worker. Compiler auto-vectorization may also occur.
 - Benchmark reports median wall-clock time including result allocation, not
   an isolated kernel throughput measurement. The GFLOPS estimate uses 2*N^3.
-- No CUDA yet; no GPU hardware is required for these milestones.
+- CUDA is optional and disabled by default; the preview uses synchronous operations on the current device and has not yet been compiled or run on the GTX 1650.
 - No license selected yet. Choose a license before public distribution.
+
+## CUDA preview (hardware test pending)
+
+Use an x64 Visual Studio Developer PowerShell or a CUDA-compatible Linux
+compiler with nvcc and CMake available. The GTX 1650 has compute capability
+7.5 (sm_75); override CMAKE_CUDA_ARCHITECTURES for other GPUs.
+
+```powershell
+cmake -S . -B build/cuda -DHELIX_ENABLE_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=75
+cmake --build build/cuda --config Release
+ctest --test-dir build/cuda -C Release --output-on-failure
+```
+
+Read [Lesson 4: CUDA foundations](docs/04-cuda.md).
+A CUDA test reporting SKIP means no device was found, not that GPU correctness
+was verified. This branch must pass a real GPU run before merging/releasing.
