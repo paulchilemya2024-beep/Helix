@@ -1,0 +1,131 @@
+#include "helix/cuda.hpp"
+#include <cuda_runtime.h>
+#include <algorithm>
+#include <limits>
+#include <stdexcept>
+#include <utility>
+
+namespace helix::gpu {
+namespace {
+void checked(cudaError_t result, const char* operation) {
+    if (result != cudaSuccess)
+        throw std::runtime_error(std::string(operation)+": "+cudaGetErrorString(result));
+}
+std::size_t count(const std::vector<std::size_t>& shape) {
+    if (shape.empty()) throw std::invalid_argument("empty tensor shape");
+    std::size_t n = 1;
+    for (auto extent : shape) {
+        if (!extent) throw std::invalid_argument("zero tensor extent");
+        if (extent > std::numeric_limits<std::size_t>::max()/n)
+            throw std::length_error("tensor size overflow");
+        n *= extent;
+    }
+    if (n > std::numeric_limits<std::size_t>::max()/sizeof(float))
+        throw std::length_error("tensor byte size overflow");
+    return n;
+}
+constexpr unsigned threads = 256;
+unsigned blocks(std::size_t n) {
+    return static_cast<unsigned>(std::min(std::size_t{65535}, (n-1)/threads+1));
+}
+void finish() {
+    checked(cudaGetLastError(),"kernel launch");
+    checked(cudaDeviceSynchronize(),"kernel execution");
+}
+void require_valid(const DeviceTensor& t) {
+    if (!t.size()) throw std::invalid_argument("empty device tensor");
+}
+__global__ void add_kernel(const float* a,const float* b,float* c,std::size_t n) {
+    for (std::size_t i=std::size_t(blockIdx.x)*blockDim.x+threadIdx.x;
+         i<n; i+=std::size_t(gridDim.x)*blockDim.x)
+        c[i]=a[i]+b[i];
+}
+__global__ void scale_kernel(const float* a,float* c,float factor,std::size_t n) {
+    for (std::size_t i=std::size_t(blockIdx.x)*blockDim.x+threadIdx.x;
+         i<n; i+=std::size_t(gridDim.x)*blockDim.x)
+        c[i]=a[i]*factor;
+}
+__global__ void matmul_kernel(const float* a,const float* b,float* c,
+                              std::size_t m,std::size_t k,std::size_t n) {
+    // Flatten MxN output: adjacent threads work on adjacent output columns.
+    for (std::size_t index=std::size_t(blockIdx.x)*blockDim.x+threadIdx.x;
+         index<m*n; index+=std::size_t(gridDim.x)*blockDim.x) {
+        const std::size_t i=index/n, j=index%n;
+        float sum=0.0f;
+        for (std::size_t p=0;p<k;++p) sum+=a[i*k+p]*b[p*n+j];
+        c[index]=sum;
+    }
+}
+}
+bool available() noexcept {
+    int devices=0;
+    return cudaGetDeviceCount(&devices)==cudaSuccess && devices>0;
+}
+std::string device_name() {
+    int device=0;
+    checked(cudaGetDevice(&device),"cudaGetDevice");
+    cudaDeviceProp prop{};
+    checked(cudaGetDeviceProperties(&prop,device),"cudaGetDeviceProperties");
+    return prop.name;
+}
+DeviceTensor::DeviceTensor(std::vector<std::size_t> shape)
+    : shape_(std::move(shape)), size_(count(shape_)) {
+    checked(cudaMalloc(reinterpret_cast<void**>(&data_),size_*sizeof(float)),"cudaMalloc");
+    // Device storage is not initialized; upload or a kernel fills it before use.
+}
+DeviceTensor::~DeviceTensor() noexcept {
+    if (data_) (void)cudaFree(data_);
+}
+DeviceTensor::DeviceTensor(DeviceTensor&& other) noexcept
+    : shape_(std::move(other.shape_)),size_(std::exchange(other.size_,0)),
+      data_(std::exchange(other.data_,nullptr)) { other.shape_.clear(); }
+DeviceTensor& DeviceTensor::operator=(DeviceTensor&& other) noexcept {
+    if (this!=&other) {
+        if (data_) (void)cudaFree(data_);
+        shape_=std::move(other.shape_);
+        size_=std::exchange(other.size_,0);
+        data_=std::exchange(other.data_,nullptr);
+        other.shape_.clear();
+    }
+    return *this;
+}
+DeviceTensor upload(const Tensor& host) {
+    if (!host.size()) throw std::invalid_argument("empty host tensor");
+    DeviceTensor result(host.shape());
+    checked(cudaMemcpy(result.data(),host.data(),host.size()*sizeof(float),cudaMemcpyHostToDevice),
+            "host to device copy");
+    return result;
+}
+Tensor download(const DeviceTensor& device) {
+    require_valid(device);
+    Tensor result(device.shape());
+    checked(cudaMemcpy(result.data(),device.data(),device.size()*sizeof(float),cudaMemcpyDeviceToHost),
+            "device to host copy");
+    return result;
+}
+DeviceTensor add(const DeviceTensor& a,const DeviceTensor& b) {
+    require_valid(a); require_valid(b);
+    if (a.shape()!=b.shape()) throw std::invalid_argument("shape mismatch");
+    DeviceTensor result(a.shape());
+    add_kernel<<<blocks(a.size()),threads>>>(a.data(),b.data(),result.data(),a.size());
+    finish();
+    return result;
+}
+DeviceTensor scale(const DeviceTensor& a,float factor) {
+    require_valid(a);
+    DeviceTensor result(a.shape());
+    scale_kernel<<<blocks(a.size()),threads>>>(a.data(),result.data(),factor,a.size());
+    finish();
+    return result;
+}
+DeviceTensor matmul(const DeviceTensor& a,const DeviceTensor& b) {
+    require_valid(a); require_valid(b);
+    if (a.shape().size()!=2 || b.shape().size()!=2 || a.shape()[1]!=b.shape()[0])
+        throw std::invalid_argument("matrix shapes are incompatible");
+    const auto m=a.shape()[0], k=a.shape()[1], n=b.shape()[1];
+    DeviceTensor result({m,n});
+    matmul_kernel<<<blocks(result.size()),threads>>>(a.data(),b.data(),result.data(),m,k,n);
+    finish();
+    return result;
+}
+}
