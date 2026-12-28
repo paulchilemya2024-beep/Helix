@@ -1,4 +1,4 @@
-# Lesson 4 — CUDA foundations (preview)
+# Lesson 4 — CUDA foundations
 
 ## Why CUDA now?
 The v0.2 CPU baseline gives known expected answers. v0.3 introduced memory
@@ -47,6 +47,6 @@ inputs. Avoid claiming any GPU speedup without measurements.
 5. Explain why passing a host pointer directly to an ordinary CUDA kernel
    cannot replace an explicit device upload with these allocations.
 
-This is not yet a validated GPU release. Compile and execute the CUDA tests
-before claiming hardware support or performance. v0.5 will add profiling,
+The six checks passed on a GTX 1650 with CUDA 13.5. See v0.4-gpu-validation.md.
+Compile and run the tests on other hardware before claiming support there. v0.5 will add profiling,
 memory coalescing experiments, tiled shared memory and streams.
