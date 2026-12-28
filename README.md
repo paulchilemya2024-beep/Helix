@@ -1,2 +1,75 @@
 # Helix
-An educational C++ and CUDA computing engine built from first principles.
+
+An educational C++20 high-performance computing engine, built from first principles.
+The goal is to understand what happens beneath tensor-library abstractions before
+optimizing CPU code and eventually writing CUDA kernels.
+
+## Current milestone: v0.2.0
+
+| Milestone | Status | Features |
+| --- | --- | --- |
+| v0.1 | Implemented | Aligned heap buffer, RAII, deep copies and moves, dense tensor shapes and strides, checked indexing, reshape |
+| v0.2 | Implemented | Scalar CPU add, scale, dot, transpose, rectangular matrix multiply, demo, benchmark, unit tests |
+| v0.3 | Planned | Cache-aware matrix multiply, SIMD, threading |
+| v0.4 | Planned | CUDA device memory, host/device copies, basic kernels |
+| v0.5 | Planned | Shared memory, tiling, coalescing, profiling |
+| Later | Planned | Python bindings, tensor-expression compiler |
+
+## Build and run on Windows
+
+Use PowerShell from the repository root with a C++20-capable GCC (g++) on PATH:
+
+```powershell
+.\scripts\build.ps1 -Configuration Debug
+.\build\Debug\helix_demo.exe
+.\scripts\build.ps1 -Configuration Release
+.\build\Release\helix_benchmark.exe
+```
+
+The script compiles three executables and runs the tests. If local script execution
+is restricted, run it in a process with a temporary execution policy:
+`powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1`.
+This does not change the machine-wide execution policy.
+
+## CMake alternative (Windows/Linux)
+
+Requires CMake 3.20+ and a C++20 compiler. Open a compiler-configured terminal.
+
+```sh
+cmake -S . -B build/cmake -DCMAKE_BUILD_TYPE=Release
+cmake --build build/cmake --config Release
+ctest --test-dir build/cmake -C Release --output-on-failure
+```
+
+## Example
+
+```cpp
+#include "helix/cpu.hpp"
+
+auto a = helix::Tensor::from_values({2, 3}, {1, 2, 3, 4, 5, 6});
+auto b = helix::Tensor::from_values({3, 2}, {7, 8, 9, 10, 11, 12});
+auto c = helix::cpu::matmul(a, b);
+// c is [[58, 64], [139, 154]]
+```
+
+## Learning path
+
+Read [Lesson 1: Memory and tensors](docs/01-memory.md) and then
+[Lesson 2: CPU computation](docs/02-cpu.md). Run the demo while reading.
+Each lesson includes a practical exercise and reasoning questions to answer
+before moving on to SIMD.
+
+## Design and limits
+
+- Dense, contiguous float tensors with positive extents; no scalar/empty
+  tensors, broadcasting, slicing, strided views, or automatic differentiation yet.
+- Buffer owns aligned storage; copies allocate separate storage, moves transfer
+  ownership. Reshape changes metadata without copying elements.
+- Checked public indexing; kernels use raw pointers after validating shapes.
+  A pointer returned by data() must not outlive the owning tensor.
+- Matrix multiply is a serial, naive i-j-k implementation, not a claim of
+  performance superiority. Compiler optimizations may still occur.
+- Benchmark reports median wall-clock time including result allocation, not
+  an isolated kernel throughput measurement. The GFLOPS estimate uses 2*N^3.
+- No CUDA yet; no GPU hardware is required for these milestones.
+- No license selected yet. Choose a license before public distribution.
