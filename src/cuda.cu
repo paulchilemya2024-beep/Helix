@@ -1,4 +1,5 @@
 #include "helix/cuda.hpp"
+#include "helix/cuda_async.hpp"
 #include <cuda_runtime.h>
 #include <algorithm>
 #include <limits>
@@ -164,5 +165,111 @@ DeviceTensor matmul_tiled(const DeviceTensor& a,const DeviceTensor& b) {
     matmul_tiled_kernel<<<grid,dim3(tile,tile)>>>(a.data(),b.data(),result.data(),m,k,n);
     finish();
     return result;
+}
+
+Stream::Stream() { checked(cudaStreamCreateWithFlags(&handle_,cudaStreamNonBlocking),"cudaStreamCreate"); }
+Stream::~Stream() noexcept {
+    if(handle_) {
+        // Best effort cleanup; explicit synchronize() is how callers observe errors.
+        (void)cudaStreamSynchronize(handle_);
+        (void)cudaStreamDestroy(handle_);
+    }
+}
+void Stream::synchronize() const { checked(cudaStreamSynchronize(handle_),"cudaStreamSynchronize"); }
+void Stream::wait(const Event& event) const {
+    if(!event.recorded_) throw std::invalid_argument("event has not been recorded");
+    checked(cudaStreamWaitEvent(handle_,event.handle_,0),"cudaStreamWaitEvent");
+}
+Event::Event() { checked(cudaEventCreate(&handle_),"cudaEventCreate"); }
+Event::~Event() noexcept { if(handle_) (void)cudaEventDestroy(handle_); }
+void Event::record(const Stream& stream) {
+    checked(cudaEventRecord(handle_,stream.native_handle()),"cudaEventRecord");
+    recorded_=true;
+}
+void Event::synchronize() const {
+    if(!recorded_) throw std::invalid_argument("event has not been recorded");
+    checked(cudaEventSynchronize(handle_),"cudaEventSynchronize");
+}
+bool Event::ready() const {
+    if(!recorded_) throw std::invalid_argument("event has not been recorded");
+    auto result=cudaEventQuery(handle_);
+    if(result==cudaErrorNotReady) return false;
+    checked(result,"cudaEventQuery");
+    return true;
+}
+float Event::elapsed_ms(const Event& start,const Event& stop) {
+    if(!start.recorded_ || !stop.recorded_) throw std::invalid_argument("event has not been recorded");
+    float ms=0.0f;
+    checked(cudaEventElapsedTime(&ms,start.handle_,stop.handle_),"cudaEventElapsedTime");
+    return ms;
+}
+PinnedTensor::PinnedTensor(std::vector<std::size_t> shape)
+    : shape_(std::move(shape)),size_(count(shape_)) {
+    checked(cudaMallocHost(reinterpret_cast<void**>(&data_),size_*sizeof(float)),"cudaMallocHost");
+}
+PinnedTensor::~PinnedTensor() noexcept { if(data_) (void)cudaFreeHost(data_); }
+PinnedTensor::PinnedTensor(PinnedTensor&& other) noexcept
+    : shape_(std::move(other.shape_)),size_(std::exchange(other.size_,0)),
+      data_(std::exchange(other.data_,nullptr)) { other.shape_.clear(); }
+PinnedTensor& PinnedTensor::operator=(PinnedTensor&& other) noexcept {
+    if(this!=&other) {
+        if(data_) (void)cudaFreeHost(data_);
+        shape_=std::move(other.shape_);
+        size_=std::exchange(other.size_,0);
+        data_=std::exchange(other.data_,nullptr);
+        other.shape_.clear();
+    }
+    return *this;
+}
+namespace {
+void copy_shape(const PinnedTensor& host,const DeviceTensor& device) {
+    require_valid(device);
+    if(!host.size() || host.shape()!=device.shape()) throw std::invalid_argument("copy shape mismatch");
+}
+void output_shape(const DeviceTensor& a,const DeviceTensor& out) {
+    require_valid(a); require_valid(out);
+    if(a.shape()!=out.shape() || a.data()==out.data()) throw std::invalid_argument("invalid output shape or alias");
+}
+void matrix_output(const DeviceTensor& a,const DeviceTensor& b,const DeviceTensor& out) {
+    require_valid(a); require_valid(b); require_valid(out);
+    if(a.shape().size()!=2 || b.shape().size()!=2 || out.shape().size()!=2 ||
+       a.shape()[1]!=b.shape()[0] || out.shape()[0]!=a.shape()[0] || out.shape()[1]!=b.shape()[1] ||
+       a.data()==out.data() || b.data()==out.data()) throw std::invalid_argument("invalid matrix output");
+}
+void launch_checked() { checked(cudaGetLastError(),"async kernel launch"); }
+}
+void upload_async(const PinnedTensor& host,DeviceTensor& device,const Stream& stream) {
+    copy_shape(host,device);
+    checked(cudaMemcpyAsync(device.data(),host.data(),host.size()*sizeof(float),
+                             cudaMemcpyHostToDevice,stream.native_handle()),"async upload");
+}
+void download_async(const DeviceTensor& device,PinnedTensor& host,const Stream& stream) {
+    copy_shape(host,device);
+    checked(cudaMemcpyAsync(host.data(),device.data(),host.size()*sizeof(float),
+                             cudaMemcpyDeviceToHost,stream.native_handle()),"async download");
+}
+void add_async(const DeviceTensor& a,const DeviceTensor& b,DeviceTensor& out,const Stream& stream) {
+    output_shape(a,out); output_shape(b,out);
+    add_kernel<<<blocks(a.size()),threads,0,stream.native_handle()>>>(a.data(),b.data(),out.data(),a.size());
+    launch_checked();
+}
+void scale_async(const DeviceTensor& a,float factor,DeviceTensor& out,const Stream& stream) {
+    output_shape(a,out);
+    scale_kernel<<<blocks(a.size()),threads,0,stream.native_handle()>>>(a.data(),out.data(),factor,a.size());
+    launch_checked();
+}
+void matmul_async(const DeviceTensor& a,const DeviceTensor& b,DeviceTensor& out,const Stream& stream) {
+    matrix_output(a,b,out);
+    matmul_kernel<<<blocks(out.size()),threads,0,stream.native_handle()>>>(
+        a.data(),b.data(),out.data(),a.shape()[0],a.shape()[1],b.shape()[1]);
+    launch_checked();
+}
+void matmul_tiled_async(const DeviceTensor& a,const DeviceTensor& b,DeviceTensor& out,const Stream& stream) {
+    matrix_output(a,b,out);
+    const auto m=a.shape()[0], k=a.shape()[1], n=b.shape()[1];
+    const auto tiles=((m-1)/tile+1)*((n-1)/tile+1);
+    const auto grid=static_cast<unsigned>(std::min(tiles,std::size_t{65535}));
+    matmul_tiled_kernel<<<grid,dim3(tile,tile),0,stream.native_handle()>>>(a.data(),b.data(),out.data(),m,k,n);
+    launch_checked();
 }
 }
